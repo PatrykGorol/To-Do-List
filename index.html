@@ -71,6 +71,7 @@
   li.done span { text-decoration: line-through; color: var(--muted); }
   input[type="checkbox"] { width: 22px; height: 22px; flex-shrink: 0; }
   .empty { text-align: center; color: var(--muted); padding: 24px 0; }
+  .error { text-align: center; color: var(--danger); }
   .status { text-align: center; color: var(--muted); font-size: 0.85rem; }
 </style>
 </head>
@@ -81,62 +82,176 @@
     <input type="text" id="input" placeholder="Nowe zadanie" maxlength="200" autocomplete="off" required>
     <button type="submit">Dodaj</button>
   </form>
+  <p class="error" id="error" role="alert" hidden>Nie udało się odczytać lub zapisać zadań. Spróbuj ponownie.</p>
   <ul id="list"></ul>
-  <p class="empty" id="empty">Brak zadań</p>
+  <p class="empty" id="empty" hidden>Brak zadań</p>
   <p class="status" id="status" role="status"></p>
 </main>
 <script>
-  // Step 1: tasks live only in memory. Saving them on the phone comes in step 2.
-  let tasks = [];
-  let nextId = 1;
-
   const form = document.getElementById('form');
   const input = document.getElementById('input');
   const list = document.getElementById('list');
   const empty = document.getElementById('empty');
+  const errorBox = document.getElementById('error');
 
-  function render() {
+  // ----- Database -----
+  // IndexedDB is a small database built into Chrome. It works offline and keeps
+  // its data after the app is closed or the phone restarts.
+
+  const DB_NAME = 'lista-zadan';
+  const DB_VERSION = 1;
+  const STORE = 'tasks';
+
+  // IndexedDB reports results through events. This turns a request into
+  // a promise, so the rest of the code can simply use "await".
+  function result(request) {
+    return new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  let dbPromise = null;
+
+  function openDatabase() {
+    if (!dbPromise) {
+      const request = indexedDB.open(DB_NAME, DB_VERSION);
+      // Runs only the first time, when the database does not exist yet.
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore(STORE, { keyPath: 'id' });
+      };
+      dbPromise = result(request);
+      // After a failure, let the next action try to open it again.
+      dbPromise.catch(() => { dbPromise = null; });
+    }
+    return dbPromise;
+  }
+
+  async function loadTasks() {
+    const db = await openDatabase();
+    const tasks = await result(db.transaction(STORE).objectStore(STORE).getAll());
+    return tasks.sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  // Runs one change and waits until it is really written to storage.
+  // "strict" asks for the data to reach the disk before we continue.
+  async function change(action) {
+    const db = await openDatabase();
+    const tx = db.transaction(STORE, 'readwrite', { durability: 'strict' });
+    const finished = new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+    action(tx.objectStore(STORE));
+    await finished;
+  }
+
+  function saveTask(task) {
+    return change(store => store.put(task));
+  }
+
+  function deleteTask(id) {
+    return change(store => store.delete(id));
+  }
+
+  // ----- Tasks -----
+
+  // Today's date on the phone's clock, as text such as "2026-12-25".
+  function today() {
+    const now = new Date();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${now.getFullYear()}-${month}-${day}`;
+  }
+
+  // The record already has every field from our data model.
+  // Task types and dates start being used in step 3.
+  function newTask(title) {
+    return {
+      id: crypto.randomUUID(),
+      title,
+      type: 'once',
+      date: null,
+      startDate: null,
+      endDate: null,
+      completedOn: null,
+      createdAt: Date.now()
+    };
+  }
+
+  // ----- Screen -----
+
+  function render(tasks) {
     list.innerHTML = '';
     tasks.forEach(task => {
       const li = document.createElement('li');
-      if (task.done) li.classList.add('done');
+      if (task.completedOn) li.classList.add('done');
 
       const cb = document.createElement('input');
       cb.type = 'checkbox';
-      cb.checked = task.done;
+      cb.checked = task.completedOn !== null;
+      cb.setAttribute('aria-label', task.title);
       cb.addEventListener('change', () => {
-        task.done = cb.checked;
-        render();
+        const completedOn = cb.checked ? today() : null;
+        run(() => saveTask({ ...task, completedOn }));
       });
 
       const span = document.createElement('span');
-      span.textContent = task.text;
+      span.textContent = task.title;
 
       const del = document.createElement('button');
       del.className = 'danger';
       del.textContent = 'Usuń';
       del.addEventListener('click', () => {
-        tasks = tasks.filter(t => t.id !== task.id);
-        render();
+        if (confirm(`Usunąć zadanie „${task.title}”?`)) {
+          run(() => deleteTask(task.id));
+        }
       });
 
       li.append(cb, span, del);
       list.appendChild(li);
     });
-    empty.style.display = tasks.length ? 'none' : 'block';
+    empty.hidden = tasks.length > 0;
   }
 
-  form.addEventListener('submit', e => {
+  // Does a change, then redraws the list from the database, so the screen
+  // always shows what is really saved. Returns false if something failed.
+  async function run(action) {
+    let ok = true;
+    try {
+      await action();
+    } catch (error) {
+      console.error(error);
+      ok = false;
+    }
+    try {
+      render(await loadTasks());
+    } catch (error) {
+      console.error(error);
+      ok = false;
+    }
+    errorBox.hidden = ok;
+    return ok;
+  }
+
+  form.addEventListener('submit', async e => {
     e.preventDefault();
-    const text = input.value.trim();
-    if (!text) return;
-    tasks.push({ id: nextId++, text, done: false });
+    const title = input.value.trim();
+    if (!title) return;
     input.value = '';
-    render();
     input.focus();
+    const ok = await run(() => saveTask(newTask(title)));
+    // If saving failed, give the text back instead of losing it.
+    if (!ok && !input.value) input.value = title;
   });
 
-  render();
+  // Show the saved tasks when the app opens.
+  run(() => {});
+
+  // Ask Chrome not to erase the data when the phone runs low on space.
+  if (navigator.storage && navigator.storage.persist) {
+    navigator.storage.persist().catch(console.error);
+  }
 
   // Offline support: sw.js stores a copy of the app files on the phone.
   // The message shows when that copy is complete, so it is safe to go offline.
