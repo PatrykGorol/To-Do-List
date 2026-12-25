@@ -28,6 +28,7 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body {
     margin: 0;
     font-family: system-ui, -apple-system, "Roboto", sans-serif;
@@ -36,7 +37,8 @@
   }
   main { max-width: 600px; margin: 0 auto; padding: 16px; }
   h1 { font-size: 1.6rem; margin: 8px 0 16px; }
-  form { display: flex; gap: 8px; margin-bottom: 16px; }
+  form { margin-bottom: 16px; }
+  .row { display: flex; gap: 8px; margin-bottom: 8px; }
   input[type="text"] {
     flex: 1;
     min-width: 0;
@@ -47,6 +49,31 @@
     background: var(--card);
     color: var(--text);
   }
+  input[type="date"] {
+    width: 100%;
+    min-height: 46px;
+    font: inherit;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    color: var(--text);
+    color-scheme: light dark;
+  }
+  .row label { flex: 1; min-width: 0; }
+  .caption { display: block; margin: 0 0 4px 4px; font-size: 0.85rem; color: var(--muted); }
+  .type {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 46px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+  }
+  .type:has(input:checked) { border-color: var(--accent); }
+  .type input { width: 20px; height: 20px; margin: 0; flex-shrink: 0; }
   button {
     font-size: 1rem;
     padding: 12px 16px;
@@ -56,6 +83,7 @@
     color: #fff;
     cursor: pointer;
   }
+  button:disabled { opacity: 0.5; }
   button.danger { background: var(--danger); padding: 8px 12px; font-size: 0.9rem; }
   ul { list-style: none; padding: 0; margin: 0; }
   li {
@@ -67,11 +95,15 @@
     background: var(--card);
     border-radius: 12px;
   }
-  li span { flex: 1; word-break: break-word; }
-  li.done span { text-decoration: line-through; color: var(--muted); }
+  .task { flex: 1; min-width: 0; }
+  .title { display: block; overflow-wrap: anywhere; }
+  .meta { display: block; margin-top: 2px; font-size: 0.85rem; color: var(--muted); }
+  li.overdue .meta { color: var(--danger); font-weight: 600; }
+  li.done .title { text-decoration: line-through; color: var(--muted); }
   input[type="checkbox"] { width: 22px; height: 22px; flex-shrink: 0; }
   .empty { text-align: center; color: var(--muted); padding: 24px 0; }
-  .error { text-align: center; color: var(--danger); }
+  .message { text-align: center; }
+  .message.error { color: var(--danger); }
   .status { text-align: center; color: var(--muted); font-size: 0.85rem; }
 </style>
 </head>
@@ -79,10 +111,26 @@
 <main>
   <h1>Lista zadań</h1>
   <form id="form">
-    <input type="text" id="input" placeholder="Nowe zadanie" maxlength="200" autocomplete="off" required>
-    <button type="submit">Dodaj</button>
+    <div class="row">
+      <input type="text" id="input" placeholder="Nowe zadanie" maxlength="200" autocomplete="off" required>
+      <button type="submit" id="add">Dodaj</button>
+    </div>
+    <div class="row">
+      <label class="type"><input type="radio" name="type" value="once" checked> Jednorazowe</label>
+      <label class="type"><input type="radio" name="type" value="daily"> Codzienne</label>
+    </div>
+    <div class="row" id="once-dates">
+      <label><span class="caption">Data (opcjonalnie)</span>
+        <input type="date" id="date" max="9999-12-31"></label>
+    </div>
+    <div class="row" id="daily-dates" hidden>
+      <label><span class="caption">Od (opcjonalnie)</span>
+        <input type="date" id="start-date" max="9999-12-31"></label>
+      <label><span class="caption">Do (opcjonalnie)</span>
+        <input type="date" id="end-date" max="9999-12-31"></label>
+    </div>
   </form>
-  <p class="error" id="error" role="alert" hidden>Nie udało się odczytać lub zapisać zadań. Spróbuj ponownie.</p>
+  <p class="message" id="message" role="alert" hidden></p>
   <ul id="list"></ul>
   <p class="empty" id="empty" hidden>Brak zadań</p>
   <p class="status" id="status" role="status"></p>
@@ -92,7 +140,13 @@
   const input = document.getElementById('input');
   const list = document.getElementById('list');
   const empty = document.getElementById('empty');
-  const errorBox = document.getElementById('error');
+  const message = document.getElementById('message');
+  const addButton = document.getElementById('add');
+  const onceDates = document.getElementById('once-dates');
+  const dailyDates = document.getElementById('daily-dates');
+  const dateInput = document.getElementById('date');
+  const startInput = document.getElementById('start-date');
+  const endInput = document.getElementById('end-date');
 
   // ----- Database -----
   // IndexedDB is a small database built into Chrome. It works offline and keeps
@@ -129,8 +183,7 @@
 
   async function loadTasks() {
     const db = await openDatabase();
-    const tasks = await result(db.transaction(STORE).objectStore(STORE).getAll());
-    return tasks.sort((a, b) => a.createdAt - b.createdAt);
+    return result(db.transaction(STORE).objectStore(STORE).getAll());
   }
 
   // Runs one change and waits until it is really written to storage.
@@ -154,9 +207,11 @@
     return change(store => store.delete(id));
   }
 
-  // ----- Tasks -----
+  // ----- Dates -----
+  // A date is stored as text such as "2026-12-25". In this format, comparing
+  // text with < and > gives the same answer as comparing the dates.
 
-  // Today's date on the phone's clock, as text such as "2026-12-25".
+  // Today's date on the phone's clock.
   function today() {
     const now = new Date();
     const month = String(now.getMonth() + 1).padStart(2, '0');
@@ -164,40 +219,100 @@
     return `${now.getFullYear()}-${month}-${day}`;
   }
 
-  // The record already has every field from our data model.
-  // Task types and dates start being used in step 3.
-  function newTask(title) {
-    return {
-      id: crypto.randomUUID(),
-      title,
-      type: 'once',
-      date: null,
-      startDate: null,
-      endDate: null,
-      completedOn: null,
-      createdAt: Date.now()
-    };
+  // "2026-12-25" becomes "25.12.2026".
+  function formatDate(date) {
+    return date.split('-').reverse().join('.');
+  }
+
+  // ----- Task rules -----
+  // Each rule gets the current day, and nothing is copied or changed at
+  // midnight. The list for any day is simply worked out from the saved tasks.
+
+  function isDone(task, day) {
+    // A daily task is done only if it was ticked today.
+    if (task.type === 'daily') return task.completedOn === day;
+    return task.completedOn !== null;
+  }
+
+  function isVisible(task, day) {
+    if (task.type === 'daily') {
+      return task.startDate <= day && (!task.endDate || day <= task.endDate);
+    }
+    // A completed one-time task stays until the end of the day it was ticked.
+    if (task.completedOn) return task.completedOn >= day;
+    return !task.date || task.date <= day;
+  }
+
+  function isOverdue(task, day) {
+    return task.type === 'once' && !isDone(task, day)
+      && task.date !== null && task.date < day;
+  }
+
+  // Order on the list: daily, before today, today, without a date.
+  function groupOf(task, day) {
+    if (task.type === 'daily') return 0;
+    if (!task.date) return 3;
+    return task.date < day ? 1 : 2;
+  }
+
+  // Tasks to show on the given day, in the right order. Completed tasks go to
+  // the bottom of their group. Otherwise, older tasks come first.
+  function tasksFor(tasks, day) {
+    return tasks
+      .filter(task => isVisible(task, day))
+      .sort((a, b) =>
+        groupOf(a, day) - groupOf(b, day)
+        || isDone(a, day) - isDone(b, day)
+        || a.createdAt - b.createdAt);
+  }
+
+  // The small text under the title.
+  function describe(task, day) {
+    if (task.type === 'daily') {
+      return task.endDate ? `Codziennie do ${formatDate(task.endDate)}` : 'Codziennie';
+    }
+    if (!task.date) return '';
+    if (isOverdue(task, day)) return `Zaległe, termin ${formatDate(task.date)}`;
+    return task.date === day ? 'Dzisiaj' : formatDate(task.date);
   }
 
   // ----- Screen -----
 
+  function showMessage(text, isError = false) {
+    message.textContent = text;
+    message.classList.toggle('error', isError);
+    message.hidden = !text;
+  }
+
   function render(tasks) {
+    const day = today();
+    const visible = tasksFor(tasks, day);
     list.innerHTML = '';
-    tasks.forEach(task => {
+    visible.forEach(task => {
+      const done = isDone(task, day);
       const li = document.createElement('li');
-      if (task.completedOn) li.classList.add('done');
+      li.classList.toggle('done', done);
+      li.classList.toggle('overdue', isOverdue(task, day));
 
       const cb = document.createElement('input');
       cb.type = 'checkbox';
-      cb.checked = task.completedOn !== null;
+      cb.checked = done;
       cb.setAttribute('aria-label', task.title);
       cb.addEventListener('change', () => {
         const completedOn = cb.checked ? today() : null;
         run(() => saveTask({ ...task, completedOn }));
       });
 
-      const span = document.createElement('span');
-      span.textContent = task.title;
+      const text = document.createElement('div');
+      text.className = 'task';
+      const title = document.createElement('span');
+      title.className = 'title';
+      title.textContent = task.title;
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = describe(task, day);
+      meta.hidden = !meta.textContent;
+      text.append(title, meta);
 
       const del = document.createElement('button');
       del.className = 'danger';
@@ -208,10 +323,10 @@
         }
       });
 
-      li.append(cb, span, del);
+      li.append(cb, text, del);
       list.appendChild(li);
     });
-    empty.hidden = tasks.length > 0;
+    empty.hidden = visible.length > 0;
   }
 
   // Does a change, then redraws the list from the database, so the screen
@@ -230,20 +345,79 @@
       console.error(error);
       ok = false;
     }
-    errorBox.hidden = ok;
+    showMessage(ok ? '' : 'Nie udało się odczytać lub zapisać zadań. Spróbuj ponownie.', true);
     return ok;
+  }
+
+  // ----- Form -----
+
+  function selectedType() {
+    return form.elements.type.value;
+  }
+
+  // Show only the dates that belong to the selected type.
+  function updateDateFields() {
+    const daily = selectedType() === 'daily';
+    onceDates.hidden = daily;
+    dailyDates.hidden = !daily;
+  }
+
+  form.addEventListener('change', updateDateFields);
+
+  // Builds a task from the form. An empty date field gives an empty text.
+  function taskFromForm() {
+    const daily = selectedType() === 'daily';
+    return {
+      id: crypto.randomUUID(),
+      title: input.value.trim(),
+      type: selectedType(),
+      date: daily ? null : dateInput.value || null,
+      startDate: daily ? startInput.value || today() : null,
+      endDate: daily ? endInput.value || null : null,
+      completedOn: null,
+      createdAt: Date.now()
+    };
+  }
+
+  // Returns the problem to show, or an empty text if the task is fine.
+  function findProblem(task) {
+    if (!task.title) return 'Wpisz treść zadania.';
+    if (task.endDate && task.endDate < task.startDate) {
+      return 'Data końcowa nie może być wcześniejsza niż początkowa.';
+    }
+    if (task.endDate && task.endDate < today()) {
+      return 'Data końcowa już minęła.';
+    }
+    return '';
   }
 
   form.addEventListener('submit', async e => {
     e.preventDefault();
-    const title = input.value.trim();
-    if (!title) return;
-    input.value = '';
+    const task = taskFromForm();
+    const problem = findProblem(task);
+    if (problem) {
+      showMessage(problem, true);
+      return;
+    }
+
+    // Blocked while saving, so a double tap cannot add the task twice.
+    addButton.disabled = true;
+    const ok = await run(() => saveTask(task));
+    addButton.disabled = false;
+    // If saving failed, the form stays filled in, so nothing is lost.
+    if (!ok) return;
+
+    form.reset();
+    updateDateFields();
     input.focus();
-    const ok = await run(() => saveTask(newTask(title)));
-    // If saving failed, give the text back instead of losing it.
-    if (!ok && !input.value) input.value = title;
+    const firstDay = task.startDate || task.date;
+    if (firstDay && firstDay > today()) {
+      showMessage(`Zapisano. Zadanie pojawi się ${formatDate(firstDay)}.`);
+    }
   });
+
+  // Chrome can restore the selected type after a refresh.
+  updateDateFields();
 
   // Show the saved tasks when the app opens.
   run(() => {});
