@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lista zadań</title>
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+  :root {
+    --bg: #f2f2f7;
+    --card: #ffffff;
+    --text: #1c1c1e;
+    --muted: #8e8e93;
+    --border: #c7c7cc;
+    --accent: #0a84ff;
+    --danger: #ff453a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #000000;
+      --card: #1c1c1e;
+      --text: #f2f2f7;
+      --muted: #8e8e93;
+      --border: #3a3a3c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Roboto", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  main { max-width: 600px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.6rem; margin: 8px 0 16px; }
+  form { display: flex; gap: 8px; margin-bottom: 16px; }
+  input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    font-size: 1rem;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    color: var(--text);
+  }
+  button {
+    font-size: 1rem;
+    padding: 12px 16px;
+    border: none;
+    border-radius: 10px;
+    background: var(--accent);
+    color: #fff;
+    cursor: pointer;
+  }
+  button.danger { background: var(--danger); padding: 8px 12px; font-size: 0.9rem; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    margin-bottom: 8px;
+    background: var(--card);
+    border-radius: 12px;
+  }
+  li span { flex: 1; word-break: break-word; }
+  li.done span { text-decoration: line-through; color: var(--muted); }
+  input[type="checkbox"] { width: 22px; height: 22px; flex-shrink: 0; }
+  .empty { text-align: center; color: var(--muted); padding: 24px 0; }
+  .status { text-align: center; color: var(--muted); font-size: 0.85rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Lista zadań</h1>
+  <form id="form">
+    <input type="text" id="input" placeholder="Nowe zadanie" maxlength="200" autocomplete="off" required>
+    <button type="submit">Dodaj</button>
+  </form>
+  <ul id="list"></ul>
+  <p class="empty" id="empty">Brak zadań</p>
+  <p class="status" id="status" role="status"></p>
+</main>
+<script>
+  // Step 1: tasks live only in memory. Saving them on the phone comes in step 2.
+  let tasks = [];
+  let nextId = 1;
+
+  const form = document.getElementById('form');
+  const input = document.getElementById('input');
+  const list = document.getElementById('list');
+  const empty = document.getElementById('empty');
+
+  function render() {
+    list.innerHTML = '';
+    tasks.forEach(task => {
+      const li = document.createElement('li');
+      if (task.done) li.classList.add('done');
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = task.done;
+      cb.addEventListener('change', () => {
+        task.done = cb.checked;
+        render();
+      });
+
+      const span = document.createElement('span');
+      span.textContent = task.text;
+
+      const del = document.createElement('button');
+      del.className = 'danger';
+      del.textContent = 'Usuń';
+      del.addEventListener('click', () => {
+        tasks = tasks.filter(t => t.id !== task.id);
+        render();
+      });
+
+      li.append(cb, span, del);
+      list.appendChild(li);
+    });
+    empty.style.display = tasks.length ? 'none' : 'block';
+  }
+
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    tasks.push({ id: nextId++, text, done: false });
+    input.value = '';
+    render();
+    input.focus();
+  });
+
+  render();
+
+  // Offline support: sw.js stores a copy of the app files on the phone.
+  // The message shows when that copy is complete, so it is safe to go offline.
+  const status = document.getElementById('status');
+
+  async function setUpOffline() {
+    if (!('serviceWorker' in navigator)) {
+      status.textContent = 'Tryb offline jest niedostępny w tej przeglądarce';
+      return;
+    }
+    try {
+      await navigator.serviceWorker.register('sw.js');
+      await navigator.serviceWorker.ready;
+      status.textContent = 'Gotowe do pracy offline';
+    } catch (error) {
+      console.error(error);
+      // Opened without internet after an earlier visit: the saved copy still works.
+      status.textContent = navigator.serviceWorker.controller
+        ? 'Gotowe do pracy offline'
+        : 'Nie udało się włączyć trybu offline';
+    }
+  }
+
+  setUpOffline();
+</script>
+</body>
+</html>
