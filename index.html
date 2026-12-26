@@ -102,6 +102,7 @@
     line-height: 1;
     color: var(--muted);
   }
+  h2.next { margin-top: 20px; }
   h2::before, h2::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
   button.nav {
     flex-shrink: 0;
@@ -155,21 +156,21 @@
   </header>
   <form id="form">
     <div class="row">
-      <input type="text" id="input" placeholder="Nowe zadanie" maxlength="200" autocomplete="off" required>
+      <input type="text" id="input" placeholder="Nowe zadanie" data-placeholder="newTask" maxlength="200" autocomplete="off" required>
       <button type="submit" id="add">Dodaj</button>
     </div>
     <div class="row">
-      <label class="type"><input type="radio" name="type" value="once" checked> Jednorazowe</label>
-      <label class="type"><input type="radio" name="type" value="daily"> Codzienne</label>
+      <label class="type"><input type="radio" name="type" value="once" checked> <span data-text="once">Jednorazowe</span></label>
+      <label class="type"><input type="radio" name="type" value="daily"> <span data-text="daily">Codzienne</span></label>
     </div>
     <div class="row" id="once-dates">
-      <label><span class="caption">Data (opcjonalnie)</span>
+      <label><span class="caption" data-text="date">Data (opcjonalnie)</span>
         <input type="date" id="date" max="9999-12-31"></label>
     </div>
     <div class="row" id="daily-dates" hidden>
-      <label><span class="caption">Od (opcjonalnie)</span>
+      <label><span class="caption" data-text="from">Od (opcjonalnie)</span>
         <input type="date" id="start-date" max="9999-12-31"></label>
-      <label><span class="caption">Do (opcjonalnie)</span>
+      <label><span class="caption" data-text="until">Do (opcjonalnie)</span>
         <input type="date" id="end-date" max="9999-12-31"></label>
     </div>
   </form>
@@ -177,16 +178,21 @@
   <div id="list"></div>
   <p class="empty" id="empty" hidden>Brak zadań</p>
   <section id="settings" hidden>
-    <h2>Kopia zapasowa</h2>
-    <p class="hint">Eksport zapisuje wszystkie zadania do pliku. Import zastępuje wszystkie obecne zadania tymi z pliku.</p>
+    <h2 data-text="backup">Kopia zapasowa</h2>
+    <p class="hint" data-text="backupHint">Eksport zapisuje wszystkie zadania do pliku. Import zastępuje wszystkie obecne zadania tymi z pliku.</p>
     <div class="row">
-      <button type="button" id="export">Eksportuj</button>
-      <button type="button" id="import">Importuj</button>
+      <button type="button" id="export" data-text="export">Eksportuj</button>
+      <button type="button" id="import" data-text="import">Importuj</button>
     </div>
     <input type="file" id="import-file" accept="application/json,text/plain,application/octet-stream" hidden>
+    <h2 class="next">Język / Language</h2>
+    <div class="row">
+      <label class="type"><input type="radio" name="language" value="pl" autocomplete="off" checked> Polski</label>
+      <label class="type"><input type="radio" name="language" value="en" autocomplete="off"> English</label>
+    </div>
   </section>
   <p class="status" id="status" role="status"></p>
-  <p class="footer"><button type="button" class="nav" id="open-settings">Ustawienia</button></p>
+  <p class="footer"><button type="button" class="nav" id="open-settings" data-text="settings">Ustawienia</button></p>
 </main>
 <script>
   const heading = document.getElementById('heading');
@@ -207,6 +213,156 @@
   const exportButton = document.getElementById('export');
   const importButton = document.getElementById('import');
   const importFile = document.getElementById('import-file');
+  const languageInputs = document.querySelectorAll('input[name="language"]');
+  const status = document.getElementById('status');
+
+  // ----- Language -----
+  // Every text of the app is here, once per language. Both lists must have
+  // the same names. A part in braces, such as {date}, is filled in by t().
+
+  const TEXTS = {
+    pl: {
+      appTitle: 'Lista zadań',
+      upcoming: 'Nadchodzące',
+      upcomingCount: 'Nadchodzące ({count})',
+      settings: 'Ustawienia',
+      editTask: 'Edycja zadania',
+      back: '‹ Wróć',
+      newTask: 'Nowe zadanie',
+      add: 'Dodaj',
+      save: 'Zapisz',
+      once: 'Jednorazowe',
+      daily: 'Codzienne',
+      date: 'Data (opcjonalnie)',
+      from: 'Od (opcjonalnie)',
+      until: 'Do (opcjonalnie)',
+      done: 'Ukończone',
+      scheduled: 'Zaplanowane',
+      ended: 'Zakończone',
+      everyDay: 'Codziennie',
+      everyDayUntil: 'Codziennie do {end}',
+      everyDayFrom: 'Codziennie od {start}',
+      everyDayFromUntil: 'Codziennie od {start} do {end}',
+      overdue: 'Zaległe, termin {date}',
+      today: 'Dzisiaj',
+      editLabel: 'Edytuj: {title}',
+      delete: 'Usuń',
+      confirmDelete: 'Usunąć zadanie „{title}”?',
+      noTasks: 'Brak zadań',
+      noUpcoming: 'Brak nadchodzących zadań',
+      databaseError: 'Nie udało się odczytać lub zapisać zadań. Spróbuj ponownie.',
+      titleMissing: 'Wpisz treść zadania.',
+      endBeforeStart: 'Data końcowa nie może być wcześniejsza niż początkowa.',
+      endPassed: 'Data końcowa już minęła.',
+      saved: 'Zapisano.',
+      savedScheduled: 'Zapisano. Zadanie pojawi się {date}.',
+      savedEnded: 'Zapisano. Zadanie jest zakończone, znajdziesz je w „Nadchodzące”.',
+      backup: 'Kopia zapasowa',
+      backupHint: 'Eksport zapisuje wszystkie zadania do pliku. Import zastępuje wszystkie obecne zadania tymi z pliku.',
+      export: 'Eksportuj',
+      import: 'Importuj',
+      exported: 'Plik {file} trafi do folderu Pobrane. Liczba zadań: {count}.',
+      importInvalid: 'To nie jest poprawna kopia zapasowa tej aplikacji. Nic nie zostało zmienione.',
+      confirmImport: 'Kopia (liczba zadań: {newCount}) zastąpi wszystkie obecne zadania (liczba zadań: {count}).\n\nTego nie można cofnąć. Kontynuować?',
+      confirmImportDated: 'Kopia z dnia {date} (liczba zadań: {newCount}) zastąpi wszystkie obecne zadania (liczba zadań: {count}).\n\nTego nie można cofnąć. Kontynuować?',
+      imported: 'Zaimportowano. Liczba zadań: {count}.',
+      offlineReady: 'Gotowe do pracy offline',
+      offlineUnsupported: 'Tryb offline jest niedostępny w tej przeglądarce',
+      offlineFailed: 'Nie udało się włączyć trybu offline'
+    },
+    en: {
+      appTitle: 'To-do list',
+      upcoming: 'Upcoming',
+      upcomingCount: 'Upcoming ({count})',
+      settings: 'Settings',
+      editTask: 'Edit task',
+      back: '‹ Back',
+      newTask: 'New task',
+      add: 'Add',
+      save: 'Save',
+      once: 'One-time',
+      daily: 'Daily',
+      date: 'Date (optional)',
+      from: 'From (optional)',
+      until: 'Until (optional)',
+      done: 'Completed',
+      scheduled: 'Scheduled',
+      ended: 'Ended',
+      everyDay: 'Every day',
+      everyDayUntil: 'Every day until {end}',
+      everyDayFrom: 'Every day from {start}',
+      everyDayFromUntil: 'Every day from {start} until {end}',
+      overdue: 'Overdue, due {date}',
+      today: 'Today',
+      editLabel: 'Edit: {title}',
+      delete: 'Delete',
+      confirmDelete: 'Delete the task “{title}”?',
+      noTasks: 'No tasks',
+      noUpcoming: 'No upcoming tasks',
+      databaseError: 'Your tasks could not be read or saved. Try again.',
+      titleMissing: 'Enter the task text.',
+      endBeforeStart: 'The end date cannot be before the start date.',
+      endPassed: 'The end date has already passed.',
+      saved: 'Saved.',
+      savedScheduled: 'Saved. The task will appear on {date}.',
+      savedEnded: 'Saved. The task has ended. You can find it in “Upcoming”.',
+      backup: 'Backup',
+      backupHint: 'Export saves all tasks to a file. Import replaces all current tasks with the ones from the file.',
+      export: 'Export',
+      import: 'Import',
+      exported: 'The file {file} will be in your Downloads folder. Number of tasks: {count}.',
+      importInvalid: 'This is not a valid backup of this app. Nothing was changed.',
+      confirmImport: 'The backup (number of tasks: {newCount}) will replace all current tasks (number of tasks: {count}).\n\nThis cannot be undone. Continue?',
+      confirmImportDated: 'The backup from {date} (number of tasks: {newCount}) will replace all current tasks (number of tasks: {count}).\n\nThis cannot be undone. Continue?',
+      imported: 'Import finished. Number of tasks: {count}.',
+      offlineReady: 'Ready to work offline',
+      offlineUnsupported: 'Offline mode is not available in this browser',
+      offlineFailed: 'Offline mode could not be turned on'
+    }
+  };
+
+  // The choice is kept in localStorage, a small store for simple settings.
+  // It is separate from the tasks, so a backup does not change the language.
+  const LANGUAGE_KEY = 'lista-zadan-language';
+  let language = localStorage.getItem(LANGUAGE_KEY) === 'en' ? 'en' : 'pl';
+  let statusKey = '';  // the name of the text shown in the status line
+
+  // Returns a text in the current language, for example
+  // t('overdue', { date: '25.12.2026' }).
+  function t(name, values = {}) {
+    return TEXTS[language][name].replace(/\{(\w+)\}/g, (match, key) => values[key]);
+  }
+
+  // Translates the texts that render() does not draw.
+  function translatePage() {
+    document.documentElement.lang = language;
+    document.title = t('appTitle');
+    document.querySelectorAll('[data-text]').forEach(element => {
+      element.textContent = t(element.dataset.text);
+    });
+    document.querySelectorAll('[data-placeholder]').forEach(element => {
+      element.placeholder = t(element.dataset.placeholder);
+    });
+    status.textContent = statusKey && t(statusKey);
+    languageInputs.forEach(radio => {
+      radio.checked = radio.value === language;
+    });
+  }
+
+  function showStatus(name) {
+    statusKey = name;
+    status.textContent = t(name);
+  }
+
+  languageInputs.forEach(radio => {
+    radio.addEventListener('change', () => {
+      language = radio.value;
+      localStorage.setItem(LANGUAGE_KEY, language);
+      translatePage();
+      render();
+      showMessage('');
+    });
+  });
 
   // ----- Database -----
   // IndexedDB is a small database built into Chrome. It works offline and keeps
@@ -313,8 +469,12 @@
     return dayOf(new Date());
   }
 
-  // "2026-12-25" becomes "25.12.2026".
+  // "2026-12-25" becomes "25.12.2026" in Polish and "25 Dec 2026" in English.
   function formatDate(date) {
+    if (language === 'en') {
+      return new Date(`${date}T00:00`).toLocaleDateString('en-GB',
+        { day: 'numeric', month: 'short', year: 'numeric' });
+    }
     return date.split('-').reverse().join('.');
   }
 
@@ -383,7 +543,7 @@
         || a.createdAt - b.createdAt);
   }
 
-  // Tasks for the "Nadchodzące" screen: first the scheduled ones, the nearest
+  // Tasks for the "Upcoming" screen: first the scheduled ones, the nearest
   // at the top, then the ended ones, the most recent at the top.
   function upcomingTasks(tasks, day) {
     const scheduled = tasks
@@ -395,26 +555,29 @@
     return [...scheduled, ...ended];
   }
 
-  // The label of the section a task belongs to.
+  // The section a task belongs to, as the name of its label in TEXTS.
   function sectionOf(task, day) {
-    if (isScheduled(task, day)) return 'Zaplanowane';
-    if (isEnded(task, day)) return 'Zakończone';
-    if (isDone(task, day)) return 'Ukończone';
-    return task.type === 'daily' ? 'Codzienne' : 'Jednorazowe';
+    if (isScheduled(task, day)) return 'scheduled';
+    if (isEnded(task, day)) return 'ended';
+    if (isDone(task, day)) return 'done';
+    return task.type === 'daily' ? 'daily' : 'once';
   }
 
   // The small text under the title.
   function describe(task, day) {
     if (task.type === 'daily') {
-      const end = task.endDate ? ` do ${formatDate(task.endDate)}` : '';
-      if (isScheduled(task, day)) return `Codziennie od ${formatDate(task.startDate)}${end}`;
-      if (end) return `Codziennie${end}`;
-      // An unfinished daily task is already under the "Codzienne" label.
-      return isDone(task, day) ? 'Codziennie' : '';
+      const start = formatDate(task.startDate);
+      const end = task.endDate && formatDate(task.endDate);
+      if (isScheduled(task, day)) {
+        return end ? t('everyDayFromUntil', { start, end }) : t('everyDayFrom', { start });
+      }
+      if (end) return t('everyDayUntil', { end });
+      // An unfinished daily task is already under the "Daily" label.
+      return isDone(task, day) ? t('everyDay') : '';
     }
     if (!task.date) return '';
-    if (isOverdue(task, day)) return `Zaległe, termin ${formatDate(task.date)}`;
-    return task.date === day ? 'Dzisiaj' : formatDate(task.date);
+    if (isOverdue(task, day)) return t('overdue', { date: formatDate(task.date) });
+    return task.date === day ? t('today') : formatDate(task.date);
   }
 
   // ----- Screen -----
@@ -507,7 +670,7 @@
     const text = document.createElement('button');
     text.type = 'button';
     text.className = 'task';
-    text.setAttribute('aria-label', `Edytuj: ${task.title}`);
+    text.setAttribute('aria-label', t('editLabel', { title: task.title }));
     text.addEventListener('click', () => {
       location.hash = EDIT + task.id;
     });
@@ -523,9 +686,9 @@
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'danger';
-    del.textContent = 'Usuń';
+    del.textContent = t('delete');
     del.addEventListener('click', () => {
-      if (confirm(`Usunąć zadanie „${task.title}”?`)) {
+      if (confirm(t('confirmDelete', { title: task.title }))) {
         run(() => deleteTask(task.id));
       }
     });
@@ -542,19 +705,19 @@
     shownDay = day;
 
     if (editing) {
-      heading.textContent = 'Edycja zadania';
+      heading.textContent = t('editTask');
     } else if (inSettings) {
-      heading.textContent = 'Ustawienia';
+      heading.textContent = t('settings');
     } else {
-      heading.textContent = upcoming ? 'Nadchodzące' : 'Lista zadań';
+      heading.textContent = t(upcoming ? 'upcoming' : 'appTitle');
     }
     if (editing || upcoming || inSettings) {
-      navButton.textContent = '‹ Wróć';
+      navButton.textContent = t('back');
     } else {
       const count = tasks.filter(task => isScheduled(task, day)).length;
-      navButton.textContent = count ? `Nadchodzące (${count})` : 'Nadchodzące';
+      navButton.textContent = count ? t('upcomingCount', { count }) : t('upcoming');
     }
-    addButton.textContent = editing ? 'Zapisz' : 'Dodaj';
+    addButton.textContent = t(editing ? 'save' : 'add');
     form.hidden = upcoming || inSettings;
     settings.hidden = !inSettings;
     settingsButton.hidden = Boolean(editing) || upcoming || inSettings;
@@ -572,13 +735,13 @@
       if (sectionOf(task, day) !== section) {
         section = sectionOf(task, day);
         const label = document.createElement('h2');
-        label.textContent = section;
+        label.textContent = t(section);
         ul = document.createElement('ul');
         list.append(label, ul);
       }
       ul.appendChild(createRow(task, day, !upcoming));
     });
-    empty.textContent = upcoming ? 'Brak nadchodzących zadań' : 'Brak zadań';
+    empty.textContent = t(upcoming ? 'noUpcoming' : 'noTasks');
     empty.hidden = visible.length > 0;
   }
 
@@ -599,7 +762,7 @@
       console.error(error);
       ok = false;
     }
-    showMessage(ok ? '' : 'Nie udało się odczytać lub zapisać zadań. Spróbuj ponownie.', true);
+    showMessage(ok ? '' : t('databaseError'), true);
     return ok;
   }
 
@@ -656,24 +819,24 @@
 
   // Returns the problem to show, or an empty text if the task is fine.
   function findProblem(task) {
-    if (!task.title) return 'Wpisz treść zadania.';
+    if (!task.title) return t('titleMissing');
     if (task.endDate && task.endDate < task.startDate) {
-      return 'Data końcowa nie może być wcześniejsza niż początkowa.';
+      return t('endBeforeStart');
     }
     // Allowed when editing: it is a way to end a task without deleting it.
-    if (!editing && isEnded(task, today())) return 'Data końcowa już minęła.';
+    if (!editing && isEnded(task, today())) return t('endPassed');
     return '';
   }
 
   // Says where to find a saved task that is not on the list today.
   function savedMessage(task) {
     if (isScheduled(task, today())) {
-      return `Zapisano. Zadanie pojawi się ${formatDate(firstDay(task))}.`;
+      return t('savedScheduled', { date: formatDate(firstDay(task)) });
     }
     if (isEnded(task, today())) {
-      return 'Zapisano. Zadanie jest zakończone, znajdziesz je w „Nadchodzące”.';
+      return t('savedEnded');
     }
-    return editing ? 'Zapisano.' : '';
+    return editing ? t('saved') : '';
   }
 
   form.addEventListener('submit', async e => {
@@ -709,6 +872,8 @@
   // Chrome can restore the selected type after a refresh.
   updateDateFields();
 
+  translatePage();
+
   // Read the saved tasks when the app opens, then show the right screen.
   run(() => {}).then(ok => {
     if (ok) openScreen();
@@ -739,7 +904,7 @@
     link.download = fileName;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-    showMessage(`Plik ${fileName} trafi do folderu Pobrane. Liczba zadań: ${tasks.length}.`);
+    showMessage(t('exported', { file: fileName, count: tasks.length }));
   });
 
   // True for a real date such as "2026-12-25", false for "2026-02-31".
@@ -809,7 +974,7 @@
       backup = readBackup(await file.text());
     } catch (error) {
       console.error(error);
-      showMessage('To nie jest poprawna kopia zapasowa tej aplikacji. Nic nie zostało zmienione.', true);
+      showMessage(t('importInvalid'), true);
       return;
     } finally {
       // Lets you choose the same file again.
@@ -817,11 +982,13 @@
     }
 
     const { newTasks, day } = backup;
-    const question = `Kopia${day ? ` z dnia ${day}` : ''} (liczba zadań: ${newTasks.length}) zastąpi `
-      + `wszystkie obecne zadania (liczba zadań: ${tasks.length}).\n\nTego nie można cofnąć. Kontynuować?`;
+    const counts = { newCount: newTasks.length, count: tasks.length };
+    const question = day
+      ? t('confirmImportDated', { date: day, ...counts })
+      : t('confirmImport', counts);
     if (!confirm(question)) return;
     if (await run(() => replaceAllTasks(newTasks))) {
-      showMessage(`Zaimportowano. Liczba zadań: ${newTasks.length}.`);
+      showMessage(t('imported', { count: newTasks.length }));
     }
   });
 
@@ -851,23 +1018,19 @@
 
   // Offline support: sw.js stores a copy of the app files on the phone.
   // The message shows when that copy is complete, so it is safe to go offline.
-  const status = document.getElementById('status');
-
   async function setUpOffline() {
     if (!('serviceWorker' in navigator)) {
-      status.textContent = 'Tryb offline jest niedostępny w tej przeglądarce';
+      showStatus('offlineUnsupported');
       return;
     }
     try {
       await navigator.serviceWorker.register('sw.js');
       await navigator.serviceWorker.ready;
-      status.textContent = 'Gotowe do pracy offline';
+      showStatus('offlineReady');
     } catch (error) {
       console.error(error);
       // Opened without internet after an earlier visit: the saved copy still works.
-      status.textContent = navigator.serviceWorker.controller
-        ? 'Gotowe do pracy offline'
-        : 'Nie udało się włączyć trybu offline';
+      showStatus(navigator.serviceWorker.controller ? 'offlineReady' : 'offlineFailed');
     }
   }
 
