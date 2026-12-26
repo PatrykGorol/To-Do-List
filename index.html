@@ -36,7 +36,14 @@
     color: var(--text);
   }
   main { max-width: 600px; margin: 0 auto; padding: 16px; }
-  h1 { font-size: 1.6rem; margin: 8px 0 16px; }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 8px 0 16px;
+  }
+  h1 { font-size: 1.6rem; margin: 0; }
   form { margin-bottom: 16px; }
   .row { display: flex; gap: 8px; margin-bottom: 8px; }
   input[type="text"] {
@@ -96,6 +103,14 @@
     color: var(--muted);
   }
   h2::before, h2::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+  button.nav {
+    flex-shrink: 0;
+    padding: 8px 12px;
+    font-size: 0.9rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+  }
   ul { list-style: none; padding: 0; margin: 0; }
   li {
     display: flex;
@@ -106,7 +121,17 @@
     background: var(--card);
     border-radius: 12px;
   }
-  .task { flex: 1; min-width: 0; }
+  /* The task text is a button without a button look: tap it to edit. */
+  button.task {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
   .title { display: block; overflow-wrap: anywhere; }
   .meta { display: block; margin-top: 2px; font-size: 0.85rem; color: var(--muted); }
   li.overdue .meta { color: var(--danger); font-weight: 600; }
@@ -120,7 +145,10 @@
 </head>
 <body>
 <main>
-  <h1>Lista zadań</h1>
+  <header>
+    <h1 id="heading">Lista zadań</h1>
+    <button type="button" class="nav" id="nav">Nadchodzące</button>
+  </header>
   <form id="form">
     <div class="row">
       <input type="text" id="input" placeholder="Nowe zadanie" maxlength="200" autocomplete="off" required>
@@ -147,6 +175,8 @@
   <p class="status" id="status" role="status"></p>
 </main>
 <script>
+  const heading = document.getElementById('heading');
+  const navButton = document.getElementById('nav');
   const form = document.getElementById('form');
   const input = document.getElementById('input');
   const list = document.getElementById('list');
@@ -259,6 +289,22 @@
       && task.date !== null && task.date < day;
   }
 
+  // The first day a task is on the list, or null if it has no date.
+  function firstDay(task) {
+    return task.type === 'daily' ? task.startDate : task.date;
+  }
+
+  // Hidden for now, because its first day is still ahead.
+  function isScheduled(task, day) {
+    if (task.type === 'once' && isDone(task, day)) return false;
+    return firstDay(task) !== null && firstDay(task) > day;
+  }
+
+  // A daily task whose end date has passed.
+  function isEnded(task, day) {
+    return task.type === 'daily' && task.endDate !== null && task.endDate < day;
+  }
+
   // Order of the groups: daily, before today, today, without a date.
   function groupOf(task, day) {
     if (task.type === 'daily') return 0;
@@ -278,8 +324,22 @@
         || a.createdAt - b.createdAt);
   }
 
+  // Tasks for the "Nadchodzące" screen: first the scheduled ones, the nearest
+  // at the top, then the ended ones, the most recent at the top.
+  function upcomingTasks(tasks, day) {
+    const scheduled = tasks
+      .filter(task => isScheduled(task, day))
+      .sort((a, b) => firstDay(a).localeCompare(firstDay(b)) || a.createdAt - b.createdAt);
+    const ended = tasks
+      .filter(task => isEnded(task, day))
+      .sort((a, b) => b.endDate.localeCompare(a.endDate) || a.createdAt - b.createdAt);
+    return [...scheduled, ...ended];
+  }
+
   // The label of the section a task belongs to.
   function sectionOf(task, day) {
+    if (isScheduled(task, day)) return 'Zaplanowane';
+    if (isEnded(task, day)) return 'Zakończone';
     if (isDone(task, day)) return 'Ukończone';
     return task.type === 'daily' ? 'Codzienne' : 'Jednorazowe';
   }
@@ -287,7 +347,9 @@
   // The small text under the title.
   function describe(task, day) {
     if (task.type === 'daily') {
-      if (task.endDate) return `Codziennie do ${formatDate(task.endDate)}`;
+      const end = task.endDate ? ` do ${formatDate(task.endDate)}` : '';
+      if (isScheduled(task, day)) return `Codziennie od ${formatDate(task.startDate)}${end}`;
+      if (end) return `Codziennie${end}`;
       // An unfinished daily task is already under the "Codzienne" label.
       return isDone(task, day) ? 'Codziennie' : '';
     }
@@ -304,28 +366,67 @@
     message.hidden = !text;
   }
 
-  function render(tasks) {
-    const day = today();
-    const visible = tasksFor(tasks, day);
-    list.innerHTML = '';
-    let section = '';
-    let ul = null;
-    visible.forEach(task => {
-      // The tasks are already in order, so a new label means a new section.
-      // A section without tasks never appears.
-      if (sectionOf(task, day) !== section) {
-        section = sectionOf(task, day);
-        const heading = document.createElement('h2');
-        heading.textContent = section;
-        ul = document.createElement('ul');
-        list.append(heading, ul);
+  // The app has three screens. The part of the address after "#" says which
+  // one is open, so the phone's back button works between them:
+  //   (nothing)      the list
+  //   #nadchodzace   scheduled and ended tasks
+  //   #edycja-<id>   editing one task
+  const UPCOMING = '#nadchodzace';
+  const EDIT = '#edycja-';
+
+  let tasks = [];      // everything saved, as last read from the database
+  let editing = null;  // the task being edited, or null
+  let notice = '';     // a message to show on the next screen
+
+  // Goes back to the previous screen, like the phone's back button.
+  function closeScreen() {
+    // Blocked until the screen changes, so a double tap cannot go back twice.
+    navButton.disabled = true;
+    history.back();
+  }
+
+  // Called whenever the part after "#" changes.
+  function openScreen() {
+    const wasEditing = editing !== null;
+    editing = null;
+    if (location.hash.startsWith(EDIT)) {
+      const id = location.hash.slice(EDIT.length);
+      editing = tasks.find(task => task.id === id) || null;
+      if (!editing) {
+        // The task no longer exists, so show the list instead.
+        location.replace('#');
+        return;
       }
+      fillForm(editing);
+    } else if (wasEditing) {
+      clearForm();
+    }
+    navButton.disabled = false;
+    addButton.disabled = false;
+    render();
+    showMessage(notice);
+    notice = '';
+    window.scrollTo(0, 0);
+  }
 
-      const done = isDone(task, day);
-      const li = document.createElement('li');
-      li.classList.toggle('done', done);
-      li.classList.toggle('overdue', isOverdue(task, day));
+  navButton.addEventListener('click', () => {
+    if (location.hash.length > 1) {
+      closeScreen();
+    } else {
+      location.hash = UPCOMING;
+    }
+  });
 
+  window.addEventListener('hashchange', openScreen);
+
+  // Builds one row of the list.
+  function createRow(task, day, withCheckbox) {
+    const done = isDone(task, day);
+    const li = document.createElement('li');
+    li.classList.toggle('done', withCheckbox && done);
+    li.classList.toggle('overdue', isOverdue(task, day));
+
+    if (withCheckbox) {
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = done;
@@ -334,34 +435,82 @@
         const completedOn = cb.checked ? today() : null;
         run(() => saveTask({ ...task, completedOn }));
       });
+      li.append(cb);
+    }
 
-      const text = document.createElement('div');
-      text.className = 'task';
-      const title = document.createElement('span');
-      title.className = 'title';
-      title.textContent = task.title;
-      const meta = document.createElement('span');
-      meta.className = 'meta';
-      meta.textContent = describe(task, day);
-      meta.hidden = !meta.textContent;
-      text.append(title, meta);
-
-      const del = document.createElement('button');
-      del.className = 'danger';
-      del.textContent = 'Usuń';
-      del.addEventListener('click', () => {
-        if (confirm(`Usunąć zadanie „${task.title}”?`)) {
-          run(() => deleteTask(task.id));
-        }
-      });
-
-      li.append(cb, text, del);
-      ul.appendChild(li);
+    const text = document.createElement('button');
+    text.type = 'button';
+    text.className = 'task';
+    text.setAttribute('aria-label', `Edytuj: ${task.title}`);
+    text.addEventListener('click', () => {
+      location.hash = EDIT + task.id;
     });
+    const title = document.createElement('span');
+    title.className = 'title';
+    title.textContent = task.title;
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    meta.textContent = describe(task, day);
+    meta.hidden = !meta.textContent;
+    text.append(title, meta);
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'danger';
+    del.textContent = 'Usuń';
+    del.addEventListener('click', () => {
+      if (confirm(`Usunąć zadanie „${task.title}”?`)) {
+        run(() => deleteTask(task.id));
+      }
+    });
+
+    li.append(text, del);
+    return li;
+  }
+
+  // Draws the open screen.
+  function render() {
+    const day = today();
+    const upcoming = location.hash === UPCOMING;
+
+    if (editing) {
+      heading.textContent = 'Edycja zadania';
+    } else {
+      heading.textContent = upcoming ? 'Nadchodzące' : 'Lista zadań';
+    }
+    if (editing || upcoming) {
+      navButton.textContent = '‹ Wróć';
+    } else {
+      const count = tasks.filter(task => isScheduled(task, day)).length;
+      navButton.textContent = count ? `Nadchodzące (${count})` : 'Nadchodzące';
+    }
+    addButton.textContent = editing ? 'Zapisz' : 'Dodaj';
+    form.hidden = upcoming;
+
+    list.innerHTML = '';
+    empty.hidden = true;
+    if (editing) return;
+
+    const visible = upcoming ? upcomingTasks(tasks, day) : tasksFor(tasks, day);
+    let section = '';
+    let ul = null;
+    visible.forEach(task => {
+      // The tasks are already in order, so a new label means a new section.
+      // A section without tasks never appears.
+      if (sectionOf(task, day) !== section) {
+        section = sectionOf(task, day);
+        const label = document.createElement('h2');
+        label.textContent = section;
+        ul = document.createElement('ul');
+        list.append(label, ul);
+      }
+      ul.appendChild(createRow(task, day, !upcoming));
+    });
+    empty.textContent = upcoming ? 'Brak nadchodzących zadań' : 'Brak zadań';
     empty.hidden = visible.length > 0;
   }
 
-  // Does a change, then redraws the list from the database, so the screen
+  // Does a change, then redraws the screen from the database, so the screen
   // always shows what is really saved. Returns false if something failed.
   async function run(action) {
     let ok = true;
@@ -372,7 +521,8 @@
       ok = false;
     }
     try {
-      render(await loadTasks());
+      tasks = await loadTasks();
+      render();
     } catch (error) {
       console.error(error);
       ok = false;
@@ -396,19 +546,39 @@
 
   form.addEventListener('change', updateDateFields);
 
+  function fillForm(task) {
+    input.value = task.title;
+    form.elements.type.value = task.type;
+    dateInput.value = task.date || '';
+    startInput.value = task.startDate || '';
+    endInput.value = task.endDate || '';
+    updateDateFields();
+  }
+
+  function clearForm() {
+    form.reset();
+    updateDateFields();
+  }
+
   // Builds a task from the form. An empty date field gives an empty text.
   function taskFromForm() {
     const daily = selectedType() === 'daily';
-    return {
-      id: crypto.randomUUID(),
+    const task = {
+      id: editing ? editing.id : crypto.randomUUID(),
       title: input.value.trim(),
       type: selectedType(),
       date: daily ? null : dateInput.value || null,
       startDate: daily ? startInput.value || today() : null,
       endDate: daily ? endInput.value || null : null,
       completedOn: null,
-      createdAt: Date.now()
+      createdAt: editing ? editing.createdAt : Date.now()
     };
+    // An edited task stays completed only if it is completed now and is not
+    // moved to a future day.
+    if (editing && isDone(editing, today()) && !isScheduled(task, today())) {
+      task.completedOn = editing.completedOn;
+    }
+    return task;
   }
 
   // Returns the problem to show, or an empty text if the task is fine.
@@ -417,10 +587,20 @@
     if (task.endDate && task.endDate < task.startDate) {
       return 'Data końcowa nie może być wcześniejsza niż początkowa.';
     }
-    if (task.endDate && task.endDate < today()) {
-      return 'Data końcowa już minęła.';
-    }
+    // Allowed when editing: it is a way to end a task without deleting it.
+    if (!editing && isEnded(task, today())) return 'Data końcowa już minęła.';
     return '';
+  }
+
+  // Says where to find a saved task that is not on the list today.
+  function savedMessage(task) {
+    if (isScheduled(task, today())) {
+      return `Zapisano. Zadanie pojawi się ${formatDate(firstDay(task))}.`;
+    }
+    if (isEnded(task, today())) {
+      return 'Zapisano. Zadanie jest zakończone, znajdziesz je w „Nadchodzące”.';
+    }
+    return editing ? 'Zapisano.' : '';
   }
 
   form.addEventListener('submit', async e => {
@@ -432,27 +612,34 @@
       return;
     }
 
-    // Blocked while saving, so a double tap cannot add the task twice.
+    // Blocked while saving, so a double tap cannot save the task twice.
     addButton.disabled = true;
     const ok = await run(() => saveTask(task));
-    addButton.disabled = false;
-    // If saving failed, the form stays filled in, so nothing is lost.
-    if (!ok) return;
-
-    form.reset();
-    updateDateFields();
-    input.focus();
-    const firstDay = task.startDate || task.date;
-    if (firstDay && firstDay > today()) {
-      showMessage(`Zapisano. Zadanie pojawi się ${formatDate(firstDay)}.`);
+    if (!ok) {
+      // The form stays filled in, so nothing is lost.
+      addButton.disabled = false;
+      return;
     }
+
+    if (editing) {
+      // The button is unblocked when the previous screen opens.
+      notice = savedMessage(task);
+      closeScreen();
+      return;
+    }
+    addButton.disabled = false;
+    clearForm();
+    input.focus();
+    showMessage(savedMessage(task));
   });
 
   // Chrome can restore the selected type after a refresh.
   updateDateFields();
 
-  // Show the saved tasks when the app opens.
-  run(() => {});
+  // Read the saved tasks when the app opens, then show the right screen.
+  run(() => {}).then(ok => {
+    if (ok) openScreen();
+  });
 
   // Ask Chrome not to erase the data when the phone runs low on space.
   if (navigator.storage && navigator.storage.persist) {
