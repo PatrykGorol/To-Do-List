@@ -377,6 +377,7 @@
   let tasks = [];      // everything saved, as last read from the database
   let editing = null;  // the task being edited, or null
   let notice = '';     // a message to show on the next screen
+  let shownDay = '';   // the day the screen was last drawn for
 
   // Goes back to the previous screen, like the phone's back button.
   function closeScreen() {
@@ -472,6 +473,7 @@
   function render() {
     const day = today();
     const upcoming = location.hash === UPCOMING;
+    shownDay = day;
 
     if (editing) {
       heading.textContent = 'Edycja zadania';
@@ -639,6 +641,25 @@
   // Read the saved tasks when the app opens, then show the right screen.
   run(() => {}).then(ok => {
     if (ok) openScreen();
+  });
+
+  // ----- New day -----
+
+  // Redraws the screen if the date has changed since it was last drawn.
+  // Text typed in the form is not touched.
+  function checkDay() {
+    if (shownDay && shownDay !== today()) run(() => {});
+  }
+
+  // While the app is open, compare the dates every 10 seconds. One long timer
+  // set for midnight would be less reliable: it can be late if the phone
+  // sleeps, and it would miss a change of the clock or time zone.
+  setInterval(checkDay, 10000);
+
+  // Chrome pauses timers in the background, so also check right away when
+  // you return to the app or unlock the phone.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkDay();
   });
 
   // Ask Chrome not to erase the data when the phone runs low on space.
