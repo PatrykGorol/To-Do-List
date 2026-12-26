@@ -287,7 +287,9 @@
   // The small text under the title.
   function describe(task, day) {
     if (task.type === 'daily') {
-      return task.endDate ? `Codziennie do ${formatDate(task.endDate)}` : 'Codziennie';
+      if (task.endDate) return `Codziennie do ${formatDate(task.endDate)}`;
+      // An unfinished daily task is already under the "Codzienne" label.
+      return isDone(task, day) ? 'Codziennie' : '';
     }
     if (!task.date) return '';
     if (isOverdue(task, day)) return `Zaległe, termin ${formatDate(task.date)}`;
