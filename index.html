@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="pl">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Lista zadań</title>
+<title>To-do list</title>
 <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
@@ -151,48 +151,48 @@
 <body>
 <main>
   <header>
-    <h1 id="heading">Lista zadań</h1>
-    <button type="button" class="nav" id="nav">Nadchodzące</button>
+    <h1 id="heading">To-do list</h1>
+    <button type="button" class="nav" id="nav">Upcoming</button>
   </header>
   <form id="form">
     <div class="row">
-      <input type="text" id="input" placeholder="Nowe zadanie" data-placeholder="newTask" maxlength="200" autocomplete="off" required>
-      <button type="submit" id="add">Dodaj</button>
+      <input type="text" id="input" placeholder="New task" data-placeholder="newTask" maxlength="200" autocomplete="off" required>
+      <button type="submit" id="add">Add</button>
     </div>
     <div class="row">
-      <label class="type"><input type="radio" name="type" value="once" checked> <span data-text="once">Jednorazowe</span></label>
-      <label class="type"><input type="radio" name="type" value="daily"> <span data-text="daily">Codzienne</span></label>
+      <label class="type"><input type="radio" name="type" value="once" checked> <span data-text="once">One-time</span></label>
+      <label class="type"><input type="radio" name="type" value="daily"> <span data-text="daily">Daily</span></label>
     </div>
     <div class="row" id="once-dates">
-      <label><span class="caption" data-text="date">Data (opcjonalnie)</span>
+      <label><span class="caption" data-text="date">Date (optional)</span>
         <input type="date" id="date" max="9999-12-31"></label>
     </div>
     <div class="row" id="daily-dates" hidden>
-      <label><span class="caption" data-text="from">Od (opcjonalnie)</span>
+      <label><span class="caption" data-text="from">From (optional)</span>
         <input type="date" id="start-date" max="9999-12-31"></label>
-      <label><span class="caption" data-text="until">Do (opcjonalnie)</span>
+      <label><span class="caption" data-text="until">Until (optional)</span>
         <input type="date" id="end-date" max="9999-12-31"></label>
     </div>
   </form>
   <p class="message" id="message" role="alert" hidden></p>
   <div id="list"></div>
-  <p class="empty" id="empty" hidden>Brak zadań</p>
+  <p class="empty" id="empty" hidden>No tasks</p>
   <section id="settings" hidden>
-    <h2 data-text="backup">Kopia zapasowa</h2>
-    <p class="hint" data-text="backupHint">Eksport zapisuje wszystkie zadania do pliku. Import zastępuje wszystkie obecne zadania tymi z pliku.</p>
+    <h2 data-text="backup">Backup</h2>
+    <p class="hint" data-text="backupHint">Export saves all tasks to a file. Import replaces all current tasks with the ones from the file.</p>
     <div class="row">
-      <button type="button" id="export" data-text="export">Eksportuj</button>
-      <button type="button" id="import" data-text="import">Importuj</button>
+      <button type="button" id="export" data-text="export">Export</button>
+      <button type="button" id="import" data-text="import">Import</button>
     </div>
     <input type="file" id="import-file" accept="application/json,text/plain,application/octet-stream" hidden>
     <h2 class="next">Język / Language</h2>
     <div class="row">
-      <label class="type"><input type="radio" name="language" value="pl" autocomplete="off" checked> Polski</label>
-      <label class="type"><input type="radio" name="language" value="en" autocomplete="off"> English</label>
+      <label class="type"><input type="radio" name="language" value="pl" autocomplete="off"> Polski</label>
+      <label class="type"><input type="radio" name="language" value="en" autocomplete="off" checked> English</label>
     </div>
   </section>
   <p class="status" id="status" role="status"></p>
-  <p class="footer"><button type="button" class="nav" id="open-settings" data-text="settings">Ustawienia</button></p>
+  <p class="footer"><button type="button" class="nav" id="open-settings" data-text="settings">Settings</button></p>
 </main>
 <script>
   const heading = document.getElementById('heading');
@@ -324,7 +324,8 @@
   // The choice is kept in localStorage, a small store for simple settings.
   // It is separate from the tasks, so a backup does not change the language.
   const LANGUAGE_KEY = 'lista-zadan-language';
-  let language = localStorage.getItem(LANGUAGE_KEY) === 'en' ? 'en' : 'pl';
+  // English, unless Polish was chosen earlier.
+  let language = localStorage.getItem(LANGUAGE_KEY) === 'pl' ? 'pl' : 'en';
   let statusKey = '';  // the name of the text shown in the status line
 
   // Returns a text in the current language, for example
