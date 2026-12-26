@@ -274,6 +274,21 @@
     return change(store => store.delete(id));
   }
 
+  // Deletes one-time tasks completed before today and returns the others.
+  async function deleteExpired(allTasks) {
+    const day = today();
+    const expired = allTasks.filter(task => isExpired(task, day));
+    if (expired.length) {
+      try {
+        await change(store => expired.forEach(task => store.delete(task.id)));
+      } catch (error) {
+        // Not urgent: they stay hidden, and the next redraw tries again.
+        console.error(error);
+      }
+    }
+    return allTasks.filter(task => !isExpired(task, day));
+  }
+
   // Deletes everything and saves the new tasks as one change: if any part
   // fails, the database keeps all the old tasks.
   function replaceAllTasks(newTasks) {
@@ -313,12 +328,18 @@
     return task.completedOn !== null;
   }
 
+  // A one-time task completed before today. It is no longer needed, so the app
+  // deletes it for good. Daily tasks are never deleted automatically.
+  function isExpired(task, day) {
+    return task.type === 'once' && task.completedOn !== null && task.completedOn < day;
+  }
+
   function isVisible(task, day) {
     if (task.type === 'daily') {
       return task.startDate <= day && (!task.endDate || day <= task.endDate);
     }
     // A completed one-time task stays until the end of the day it was ticked.
-    if (task.completedOn) return task.completedOn >= day;
+    if (task.completedOn) return !isExpired(task, day);
     return !task.date || task.date <= day;
   }
 
@@ -572,7 +593,7 @@
       ok = false;
     }
     try {
-      tasks = await loadTasks();
+      tasks = await deleteExpired(await loadTasks());
       render();
     } catch (error) {
       console.error(error);
@@ -624,9 +645,10 @@
       completedOn: null,
       createdAt: editing ? editing.createdAt : Date.now()
     };
-    // An edited task stays completed only if it is completed now and is not
-    // moved to a future day.
-    if (editing && isDone(editing, today()) && !isScheduled(task, today())) {
+    // An edited task stays completed only if it was completed today and is not
+    // moved to a future day. If you save an edit after midnight, the task
+    // becomes unfinished instead of being deleted together with your changes.
+    if (editing && editing.completedOn === today() && !isScheduled(task, today())) {
       task.completedOn = editing.completedOn;
     }
     return task;
@@ -765,10 +787,12 @@
     if (backup.app !== BACKUP_APP || backup.version !== BACKUP_VERSION) {
       throw new Error('Not a backup of this app, or an unknown version');
     }
-    const newTasks = backup.tasks.map(readTask);
-    if (new Set(newTasks.map(task => task.id)).size !== newTasks.length) {
+    const allTasks = backup.tasks.map(readTask);
+    if (new Set(allTasks.map(task => task.id)).size !== allTasks.length) {
       throw new Error('Repeated task id');
     }
+    // Skip old completed tasks, because the app would delete them anyway.
+    const newTasks = allTasks.filter(task => !isExpired(task, today()));
     const exportedAt = new Date(backup.exportedAt);
     return { newTasks, day: isNaN(exportedAt) ? '' : formatDate(dayOf(exportedAt)) };
   }
