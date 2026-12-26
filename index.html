@@ -85,6 +85,17 @@
   }
   button:disabled { opacity: 0.5; }
   button.danger { background: var(--danger); padding: 8px 12px; font-size: 0.9rem; }
+  h2 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 8px;
+    font-size: 0.8rem;
+    font-weight: 500;
+    line-height: 1;
+    color: var(--muted);
+  }
+  h2::before, h2::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
   ul { list-style: none; padding: 0; margin: 0; }
   li {
     display: flex;
@@ -131,7 +142,7 @@
     </div>
   </form>
   <p class="message" id="message" role="alert" hidden></p>
-  <ul id="list"></ul>
+  <div id="list"></div>
   <p class="empty" id="empty" hidden>Brak zadań</p>
   <p class="status" id="status" role="status"></p>
 </main>
@@ -267,6 +278,12 @@
         || a.createdAt - b.createdAt);
   }
 
+  // The label of the section a task belongs to.
+  function sectionOf(task, day) {
+    if (isDone(task, day)) return 'Ukończone';
+    return task.type === 'daily' ? 'Codzienne' : 'Jednorazowe';
+  }
+
   // The small text under the title.
   function describe(task, day) {
     if (task.type === 'daily') {
@@ -289,7 +306,19 @@
     const day = today();
     const visible = tasksFor(tasks, day);
     list.innerHTML = '';
+    let section = '';
+    let ul = null;
     visible.forEach(task => {
+      // The tasks are already in order, so a new label means a new section.
+      // A section without tasks never appears.
+      if (sectionOf(task, day) !== section) {
+        section = sectionOf(task, day);
+        const heading = document.createElement('h2');
+        heading.textContent = section;
+        ul = document.createElement('ul');
+        list.append(heading, ul);
+      }
+
       const done = isDone(task, day);
       const li = document.createElement('li');
       li.classList.toggle('done', done);
@@ -325,7 +354,7 @@
       });
 
       li.append(cb, text, del);
-      list.appendChild(li);
+      ul.appendChild(li);
     });
     empty.hidden = visible.length > 0;
   }
