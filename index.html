@@ -248,21 +248,22 @@
       && task.date !== null && task.date < day;
   }
 
-  // Order on the list: daily, before today, today, without a date.
+  // Order of the groups: daily, before today, today, without a date.
   function groupOf(task, day) {
     if (task.type === 'daily') return 0;
     if (!task.date) return 3;
     return task.date < day ? 1 : 2;
   }
 
-  // Tasks to show on the given day, in the right order. Completed tasks go to
-  // the bottom of their group. Otherwise, older tasks come first.
+  // Tasks to show on the given day, in the right order. All completed tasks go
+  // to the end of the list. Within each part, tasks are ordered by group, and
+  // older tasks come first.
   function tasksFor(tasks, day) {
     return tasks
       .filter(task => isVisible(task, day))
       .sort((a, b) =>
-        groupOf(a, day) - groupOf(b, day)
-        || isDone(a, day) - isDone(b, day)
+        isDone(a, day) - isDone(b, day)
+        || groupOf(a, day) - groupOf(b, day)
         || a.createdAt - b.createdAt);
   }
 
