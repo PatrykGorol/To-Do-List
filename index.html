@@ -140,6 +140,10 @@
   .empty { text-align: center; color: var(--muted); padding: 24px 0; }
   .message { text-align: center; }
   .message.error { color: var(--danger); }
+  .hint { margin: 0 0 12px; font-size: 0.9rem; color: var(--muted); }
+  .row button { flex: 1; }
+  .row #add { flex: none; }
+  .footer { text-align: center; }
   .status { text-align: center; color: var(--muted); font-size: 0.85rem; }
 </style>
 </head>
@@ -172,7 +176,17 @@
   <p class="message" id="message" role="alert" hidden></p>
   <div id="list"></div>
   <p class="empty" id="empty" hidden>Brak zadań</p>
+  <section id="settings" hidden>
+    <h2>Kopia zapasowa</h2>
+    <p class="hint">Eksport zapisuje wszystkie zadania do pliku. Import zastępuje wszystkie obecne zadania tymi z pliku.</p>
+    <div class="row">
+      <button type="button" id="export">Eksportuj</button>
+      <button type="button" id="import">Importuj</button>
+    </div>
+    <input type="file" id="import-file" accept="application/json,text/plain,application/octet-stream" hidden>
+  </section>
   <p class="status" id="status" role="status"></p>
+  <p class="footer"><button type="button" class="nav" id="open-settings">Ustawienia</button></p>
 </main>
 <script>
   const heading = document.getElementById('heading');
@@ -188,6 +202,11 @@
   const dateInput = document.getElementById('date');
   const startInput = document.getElementById('start-date');
   const endInput = document.getElementById('end-date');
+  const settings = document.getElementById('settings');
+  const settingsButton = document.getElementById('open-settings');
+  const exportButton = document.getElementById('export');
+  const importButton = document.getElementById('import');
+  const importFile = document.getElementById('import-file');
 
   // ----- Database -----
   // IndexedDB is a small database built into Chrome. It works offline and keeps
@@ -236,7 +255,14 @@
       tx.oncomplete = resolve;
       tx.onabort = () => reject(tx.error);
     });
-    action(tx.objectStore(STORE));
+    try {
+      action(tx.objectStore(STORE));
+    } catch (error) {
+      // Undo everything, so a change is never saved only in part.
+      tx.abort();
+      await finished.catch(() => {});
+      throw error;
+    }
     await finished;
   }
 
@@ -248,16 +274,28 @@
     return change(store => store.delete(id));
   }
 
+  // Deletes everything and saves the new tasks as one change: if any part
+  // fails, the database keeps all the old tasks.
+  function replaceAllTasks(newTasks) {
+    return change(store => {
+      store.clear();
+      newTasks.forEach(task => store.put(task));
+    });
+  }
+
   // ----- Dates -----
   // A date is stored as text such as "2026-12-25". In this format, comparing
   // text with < and > gives the same answer as comparing the dates.
 
-  // Today's date on the phone's clock.
+  // The day of a given moment on the phone's clock.
+  function dayOf(moment) {
+    const month = String(moment.getMonth() + 1).padStart(2, '0');
+    const day = String(moment.getDate()).padStart(2, '0');
+    return `${moment.getFullYear()}-${month}-${day}`;
+  }
+
   function today() {
-    const now = new Date();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const day = String(now.getDate()).padStart(2, '0');
-    return `${now.getFullYear()}-${month}-${day}`;
+    return dayOf(new Date());
   }
 
   // "2026-12-25" becomes "25.12.2026".
@@ -366,13 +404,15 @@
     message.hidden = !text;
   }
 
-  // The app has three screens. The part of the address after "#" says which
+  // The app has four screens. The part of the address after "#" says which
   // one is open, so the phone's back button works between them:
   //   (nothing)      the list
   //   #nadchodzace   scheduled and ended tasks
   //   #edycja-<id>   editing one task
+  //   #ustawienia    settings, with the backup
   const UPCOMING = '#nadchodzace';
   const EDIT = '#edycja-';
+  const SETTINGS = '#ustawienia';
 
   let tasks = [];      // everything saved, as last read from the database
   let editing = null;  // the task being edited, or null
@@ -416,6 +456,10 @@
     } else {
       location.hash = UPCOMING;
     }
+  });
+
+  settingsButton.addEventListener('click', () => {
+    location.hash = SETTINGS;
   });
 
   window.addEventListener('hashchange', openScreen);
@@ -473,25 +517,30 @@
   function render() {
     const day = today();
     const upcoming = location.hash === UPCOMING;
+    const inSettings = location.hash === SETTINGS;
     shownDay = day;
 
     if (editing) {
       heading.textContent = 'Edycja zadania';
+    } else if (inSettings) {
+      heading.textContent = 'Ustawienia';
     } else {
       heading.textContent = upcoming ? 'Nadchodzące' : 'Lista zadań';
     }
-    if (editing || upcoming) {
+    if (editing || upcoming || inSettings) {
       navButton.textContent = '‹ Wróć';
     } else {
       const count = tasks.filter(task => isScheduled(task, day)).length;
       navButton.textContent = count ? `Nadchodzące (${count})` : 'Nadchodzące';
     }
     addButton.textContent = editing ? 'Zapisz' : 'Dodaj';
-    form.hidden = upcoming;
+    form.hidden = upcoming || inSettings;
+    settings.hidden = !inSettings;
+    settingsButton.hidden = Boolean(editing) || upcoming || inSettings;
 
     list.innerHTML = '';
     empty.hidden = true;
-    if (editing) return;
+    if (editing || inSettings) return;
 
     const visible = upcoming ? upcomingTasks(tasks, day) : tasksFor(tasks, day);
     let section = '';
@@ -641,6 +690,115 @@
   // Read the saved tasks when the app opens, then show the right screen.
   run(() => {}).then(ok => {
     if (ok) openScreen();
+  });
+
+  // ----- Backup -----
+
+  const BACKUP_APP = 'lista-zadan';
+  const BACKUP_VERSION = 1;
+
+  exportButton.addEventListener('click', async () => {
+    // Read the tasks again, so the file holds exactly what is saved.
+    if (!await run(() => {})) return;
+    const now = new Date();
+    const backup = {
+      app: BACKUP_APP,
+      version: BACKUP_VERSION,
+      exportedAt: now.toISOString(),
+      tasks
+    };
+    const time = String(now.getHours()).padStart(2, '0') + String(now.getMinutes()).padStart(2, '0');
+    const fileName = `lista-zadan-${dayOf(now)}-${time}.json`;
+
+    // A web page saves a file by "clicking" a link that points to its content.
+    const content = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(content);
+    link.download = fileName;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    showMessage(`Plik ${fileName} trafi do folderu Pobrane. Liczba zadań: ${tasks.length}.`);
+  });
+
+  // True for a real date such as "2026-12-25", false for "2026-02-31".
+  function isDate(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(`${value}T00:00:00Z`);
+    return !isNaN(date) && date.toISOString().startsWith(value);
+  }
+
+  function isDateOrEmpty(value) {
+    return value === null || isDate(value);
+  }
+
+  // Checks one task from a file and returns it with only the fields we know.
+  // Throws an error if anything is wrong.
+  function readTask(data) {
+    const daily = data.type === 'daily';
+    const task = {
+      id: data.id,
+      title: data.title,
+      type: data.type,
+      date: daily ? null : data.date ?? null,
+      startDate: daily ? data.startDate : null,
+      endDate: daily ? data.endDate ?? null : null,
+      completedOn: data.completedOn ?? null,
+      createdAt: data.createdAt
+    };
+    const valid = typeof task.id === 'string' && /^[\w-]+$/.test(task.id)
+      && typeof task.title === 'string' && task.title.trim() !== ''
+      && (daily || task.type === 'once')
+      && isDateOrEmpty(task.date)
+      && (!daily || isDate(task.startDate))
+      && isDateOrEmpty(task.endDate)
+      && (task.endDate === null || task.endDate >= task.startDate)
+      && isDateOrEmpty(task.completedOn)
+      && Number.isFinite(task.createdAt);
+    if (!valid) throw new Error('Invalid task: ' + JSON.stringify(data));
+    return task;
+  }
+
+  // Turns the text of a file into a list of tasks. One bad task rejects the
+  // whole file, so an import can never lose tasks without telling you.
+  function readBackup(text) {
+    const backup = JSON.parse(text);
+    if (backup.app !== BACKUP_APP || backup.version !== BACKUP_VERSION) {
+      throw new Error('Not a backup of this app, or an unknown version');
+    }
+    const newTasks = backup.tasks.map(readTask);
+    if (new Set(newTasks.map(task => task.id)).size !== newTasks.length) {
+      throw new Error('Repeated task id');
+    }
+    const exportedAt = new Date(backup.exportedAt);
+    return { newTasks, day: isNaN(exportedAt) ? '' : formatDate(dayOf(exportedAt)) };
+  }
+
+  importButton.addEventListener('click', () => importFile.click());
+
+  importFile.addEventListener('change', async () => {
+    const file = importFile.files[0];
+    if (!file) return;
+    showMessage('');
+
+    let backup;
+    try {
+      backup = readBackup(await file.text());
+    } catch (error) {
+      console.error(error);
+      showMessage('To nie jest poprawna kopia zapasowa tej aplikacji. Nic nie zostało zmienione.', true);
+      return;
+    } finally {
+      // Lets you choose the same file again.
+      importFile.value = '';
+    }
+
+    const { newTasks, day } = backup;
+    const question = `Kopia${day ? ` z dnia ${day}` : ''} (liczba zadań: ${newTasks.length}) zastąpi `
+      + `wszystkie obecne zadania (liczba zadań: ${tasks.length}).\n\nTego nie można cofnąć. Kontynuować?`;
+    if (!confirm(question)) return;
+    if (await run(() => replaceAllTasks(newTasks))) {
+      showMessage(`Zaimportowano. Liczba zadań: ${newTasks.length}.`);
+    }
   });
 
   // ----- New day -----
