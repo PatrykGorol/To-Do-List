@@ -41,13 +41,15 @@ The app uses plain HTML, CSS and JavaScript, with no frameworks, libraries or bu
 
 | File | Purpose |
 |---|---|
-| `index.html` | The whole app: layout, styles, texts and logic |
+| `index.html` | Layout, styles and security rules |
+| `app.js` | The logic and all texts |
 | `sw.js` | Service worker that keeps a copy of the app for offline use |
 | `manifest.webmanifest` | Name, icons and colours used when the app is installed |
 | `icon-*.png` | App icons |
 
 - Tasks are saved in IndexedDB, a database built into the browser.
 - Nothing is copied or created at midnight. The app works out the list for each day from the saved tasks and today's date.
+- A Content Security Policy in `index.html` lets the browser run only code from the app's own address and blocks requests to other sites.
 - When online, the app loads the newest version. If there is no answer within 3 seconds, it opens the saved copy.
 
 To run it on a computer, open a terminal in the project folder, start `python3 -m http.server` and go to `http://localhost:8000`.
