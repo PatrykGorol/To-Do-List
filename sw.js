@@ -9,6 +9,7 @@ const TIMEOUT_MS = 3000;
 const FILES = [
   './',
   'index.html',
+  'app.js',
   'manifest.webmanifest',
   'icon-192.png',
   'icon-512.png',
